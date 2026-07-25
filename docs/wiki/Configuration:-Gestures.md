@@ -28,6 +28,8 @@ gestures {
         // bottom-left
         // bottom-right
     }
+
+    // free-view-scroll
 }
 ```
 
@@ -113,3 +115,15 @@ gestures {
 ```
 
 You can also customize hot corners per-output [in the output config](./Configuration:-Outputs.md#hot-corners).
+
+### `free-view-scroll`
+
+<sup>Since: next release</sup>
+
+By default, when you end a tiling view scrolling gesture (a touchpad swipe, the overview's two-finger scroll, a mouse-drag view pan, or a touch-overview drag), the view snaps to align the nearest column edge with the screen edge. This option disables this snapping; the view instead decelerates to a stop wherever momentum carries it.
+
+```kdl
+gestures {
+    free-view-scroll
+}
+```

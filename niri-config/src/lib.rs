@@ -871,6 +871,7 @@ mod tests {
                     trigger-width 10
                     max-speed 50
                 }
+                free-view-scroll
             }
 
             environment {
@@ -1671,6 +1672,7 @@ mod tests {
                     bottom_left: false,
                     bottom_right: false,
                 },
+                free_view_scroll: true,
             },
             overview: Overview {
                 zoom: 0.5,

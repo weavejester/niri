@@ -3732,6 +3732,257 @@ fn workspace_render_geo_at_fractional_scale() {
     );
 }
 
+#[test]
+fn free_view_scroll_does_not_snap_to_column() {
+    let setup_ops = [
+        Op::AddOutput(1),
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(2),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(3),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(4),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(5),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(6),
+        },
+    ];
+
+    let mut gesture_ops = vec![Op::ViewOffsetGestureBegin {
+        output_idx: 1,
+        workspace_idx: None,
+        is_touchpad: true,
+    }];
+    for i in 0..8 {
+        gesture_ops.push(Op::ViewOffsetGestureUpdate {
+            delta: -15.,
+            timestamp: Duration::from_millis(16 * i),
+            is_touchpad: true,
+        });
+    }
+    gesture_ops.push(Op::ViewOffsetGestureEnd {
+        is_touchpad: Some(true),
+    });
+
+    let target_of = |free_scroll: bool| {
+        let mut options = Options::default();
+        options.gestures.free_view_scroll = free_scroll;
+
+        let mut layout = check_ops_with_options(options, setup_ops.clone());
+        check_ops_on_layout(&mut layout, gesture_ops.clone());
+
+        let ws = layout.active_workspace().unwrap();
+        let view_offset = ws.scrolling().view_offset();
+        match view_offset {
+            crate::layout::scrolling::ViewOffset::Animation(anim) => anim.to(),
+            other => panic!("unexpected view offset: {other:?}"),
+        }
+    };
+
+    let snapped = target_of(false);
+    let free = target_of(true);
+    assert_ne!(snapped, free, "free scroll produced the same target as snapping");
+}
+
+#[test]
+fn free_view_scroll_does_not_snap_with_wide_column() {
+    // Check that the special case where a column is wider than the tiling view does not force
+    // snapping when the free-view-scroll option is set.
+    let mut wide = TestWindowParams::new(1);
+    wide.bbox = Rectangle::from_size(Size::from((2000, 200)));
+
+    let setup_ops = [
+        Op::AddOutput(1),
+        Op::AddWindow { params: wide },
+        Op::AddWindow {
+            params: TestWindowParams::new(2),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(3),
+        },
+        Op::FocusColumnLeft,
+        Op::FocusColumnLeft,
+    ];
+
+    let mut gesture_ops = vec![Op::ViewOffsetGestureBegin {
+        output_idx: 1,
+        workspace_idx: None,
+        is_touchpad: true,
+    }];
+    for i in 0..3 {
+        gesture_ops.push(Op::ViewOffsetGestureUpdate {
+            delta: 5.,
+            timestamp: Duration::from_millis(16 * i),
+            is_touchpad: true,
+        });
+    }
+    gesture_ops.push(Op::ViewOffsetGestureEnd {
+        is_touchpad: Some(true),
+    });
+
+    let target_of = |free_scroll: bool| {
+        let mut options = Options::default();
+        options.gestures.free_view_scroll = free_scroll;
+
+        let mut layout = check_ops_with_options(options, setup_ops.clone());
+        check_ops_on_layout(&mut layout, gesture_ops.clone());
+
+        let ws = layout.active_workspace().unwrap();
+        let view_offset = ws.scrolling().view_offset();
+        match view_offset {
+            crate::layout::scrolling::ViewOffset::Animation(anim) => anim.to(),
+            other => panic!("unexpected view offset: {other:?}"),
+        }
+    };
+
+    let snapped = target_of(false);
+    let free = target_of(true);
+    assert_ne!(
+        snapped, free,
+        "free scroll snapped to the same target as regular snapping for an oversized column"
+    );
+}
+
+#[test]
+fn free_view_scroll_survives_update_config() {
+    // update_config() re-applies "always-center and such" to the active column, unconditionally
+    // of whether it was already fully visible. It's called for reasons other than a real config
+    // reload (e.g. after a window's resolved per-window state changes), and so we need to check
+    // that the view doesn't snap when free-view-scroll is set.
+    let mut wide = TestWindowParams::new(2);
+    wide.bbox = Rectangle::from_size(Size::from((2000, 200)));
+
+    let setup_ops = [
+        Op::AddOutput(1),
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+        Op::AddWindow { params: wide },
+        Op::AddWindow {
+            params: TestWindowParams::new(3),
+        },
+    ];
+
+    let mut gesture_ops = vec![Op::ViewOffsetGestureBegin {
+        output_idx: 1,
+        workspace_idx: None,
+        is_touchpad: true,
+    }];
+    for i in 0..4 {
+        gesture_ops.push(Op::ViewOffsetGestureUpdate {
+            delta: 8.,
+            timestamp: Duration::from_millis(16 * i),
+            is_touchpad: true,
+        });
+    }
+    gesture_ops.push(Op::ViewOffsetGestureEnd {
+        is_touchpad: Some(true),
+    });
+
+    let mut options = Options::default();
+    options.gestures.free_view_scroll = true;
+
+    let mut layout = check_ops_with_options(options.clone(), setup_ops);
+    check_ops_on_layout(&mut layout, gesture_ops);
+
+    let target_before = match layout.active_workspace().unwrap().scrolling().view_offset() {
+        crate::layout::scrolling::ViewOffset::Animation(anim) => anim.to(),
+        other => panic!("unexpected view offset: {other:?}"),
+    };
+
+    // Simulate whatever re-applies config after the active column changed (e.g. a window
+    // activation state change resolving per-window rules).
+    layout.update_options(options);
+
+    let target_after = match layout.active_workspace().unwrap().scrolling().view_offset() {
+        crate::layout::scrolling::ViewOffset::Animation(anim) => anim.to(),
+        other => panic!("unexpected view offset: {other:?}"),
+    };
+
+    assert_eq!(
+        target_before, target_after,
+        "update_config() re-snapped the free-scrolled view"
+    );
+}
+
+#[test]
+fn free_view_scroll_survives_window_commit() {
+    // ScrollingSpace::update_window() re-aligns the active column to be fully visible on every
+    // commit from its window (e.g. after any resize, even a benign one from acking a configure),
+    // not just a real interactive resize. This test ensures that when the free-view-scroll
+    // option is set, this snapping is omitted.
+    let mut wide = TestWindowParams::new(1);
+    wide.bbox = Rectangle::from_size(Size::from((2000, 200)));
+
+    let setup_ops = [
+        Op::AddOutput(1),
+        Op::AddWindow { params: wide },
+        Op::AddWindow {
+            params: TestWindowParams::new(2),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(3),
+        },
+        Op::FocusColumnLeft,
+        Op::FocusColumnLeft,
+    ];
+
+    let mut gesture_ops = vec![Op::ViewOffsetGestureBegin {
+        output_idx: 1,
+        workspace_idx: None,
+        is_touchpad: true,
+    }];
+    for i in 0..3 {
+        gesture_ops.push(Op::ViewOffsetGestureUpdate {
+            delta: 5.,
+            timestamp: Duration::from_millis(16 * i),
+            is_touchpad: true,
+        });
+    }
+    gesture_ops.push(Op::ViewOffsetGestureEnd {
+        is_touchpad: Some(true),
+    });
+
+    let mut options = Options::default();
+    options.gestures.free_view_scroll = true;
+
+    let mut layout = check_ops_with_options(options, setup_ops);
+    check_ops_on_layout(&mut layout, gesture_ops);
+
+    let target_before = match layout.active_workspace().unwrap().scrolling().view_offset() {
+        crate::layout::scrolling::ViewOffset::Animation(anim) => anim.to(),
+        other => panic!("unexpected view offset: {other:?}"),
+    };
+
+    // Give the active (wide) window a pending resize and simulate its client acking/committing
+    // it, exactly like a real commit from a real window.
+    check_ops_on_layout(
+        &mut layout,
+        [
+            Op::SetColumnWidth(SizeChange::SetFixed(1990)),
+            Op::Communicate(1),
+        ],
+    );
+
+    let target_after = match layout.active_workspace().unwrap().scrolling().view_offset() {
+        crate::layout::scrolling::ViewOffset::Animation(anim) => anim.to(),
+        other => panic!("unexpected view offset: {other:?}"),
+    };
+
+    assert_eq!(
+        target_before, target_after,
+        "a window commit re-snapped the free-scrolled view"
+    );
+}
+
 fn parent_id_causes_loop(layout: &Layout<TestWindow>, id: usize, mut parent_id: usize) -> bool {
     if parent_id == id {
         return true;

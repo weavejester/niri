@@ -330,8 +330,11 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         self.scale = scale;
         self.options = options;
 
-        // Apply always-center and such right away.
-        if !self.columns.is_empty() && !self.view_offset.is_gesture() {
+        // Apply always-center and such right away, unless in free scroll mode.
+        if !self.columns.is_empty()
+            && !self.view_offset.is_gesture()
+            && !self.options.gestures.free_view_scroll
+        {
             self.animate_view_offset_to_column(None, self.active_column_idx, None);
         }
     }
@@ -1402,7 +1405,9 @@ impl<W: LayoutElement> ScrollingSpace<W> {
 
                 // FIXME: we will want to skip the animation in some cases here to make continuously
                 // resizing windows not look janky.
-                self.animate_view_offset_to_column_with_config(None, col_idx, None, config);
+                if !self.options.gestures.free_view_scroll {
+                    self.animate_view_offset_to_column_with_config(None, col_idx, None, config);
+                }
             }
         }
     }
@@ -3387,6 +3392,17 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             .min_by_key(|snap| NotNan::new((snap.view_pos - target_view_pos).abs()).unwrap())
             .unwrap();
 
+        // With free scrolling, the view comes to rest wherever momentum carries it (clamped to
+        // the same first/last column bounds as snapping), rather than snapping to a column edge.
+        // The nearest snapping point is still used to decide the new active column.
+        let final_view_pos = if self.options.gestures.free_view_scroll {
+            let bound_a = snapping_points.first().unwrap().view_pos;
+            let bound_b = snapping_points.last().unwrap().view_pos;
+            target_view_pos.clamp(bound_a, bound_b)
+        } else {
+            target_snap.view_pos
+        };
+
         let mut new_col_idx = target_snap.col_idx;
 
         if !self.is_centering_focused_column() {
@@ -3407,7 +3423,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                     let left_strut = area.loc.x;
 
                     if mode.is_fullscreen() {
-                        if target_snap.view_pos + self.view_size.w < col_x + col_w {
+                        if final_view_pos + self.view_size.w < col_x + col_w {
                             break;
                         }
                     } else {
@@ -3417,8 +3433,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                             ((area.size.w - col_w) / 2.).clamp(0., self.options.layout.gaps)
                         };
 
-                        if target_snap.view_pos + left_strut + area.size.w < col_x + col_w + padding
-                        {
+                        if final_view_pos + left_strut + area.size.w < col_x + col_w + padding {
                             break;
                         }
                     }
@@ -3441,7 +3456,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                     let left_strut = area.loc.x;
 
                     if mode.is_fullscreen() {
-                        if col_x < target_snap.view_pos {
+                        if col_x < final_view_pos {
                             break;
                         }
                     } else {
@@ -3451,7 +3466,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                             ((area.size.w - col_w) / 2.).clamp(0., self.options.layout.gaps)
                         };
 
-                        if col_x - padding < target_snap.view_pos + left_strut {
+                        if col_x - padding < final_view_pos + left_strut {
                             break;
                         }
                     }
@@ -3470,7 +3485,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
 
         self.active_column_idx = new_col_idx;
 
-        let target_view_offset = target_snap.view_pos - new_col_x;
+        let target_view_offset = final_view_pos - new_col_x;
 
         self.view_offset = ViewOffset::Animation(Animation::new(
             self.clock.clone(),
@@ -3481,7 +3496,9 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         ));
 
         // HACK: deal with things like snapping to the right edge of a larger-than-view window.
-        self.animate_view_offset_to_column(None, new_col_idx, None);
+        if !self.options.gestures.free_view_scroll {
+            self.animate_view_offset_to_column(None, new_col_idx, None);
+        }
 
         true
     }
