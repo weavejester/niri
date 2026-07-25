@@ -127,3 +127,5 @@ gestures {
     free-view-scroll
 }
 ```
+
+The exception to this rule are full screen windows. If a column contains a full screen window, snapping is always on to ensure that the window can be aligned with the screen.

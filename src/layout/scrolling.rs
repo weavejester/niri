@@ -1367,7 +1367,8 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             }
 
             // When the active column goes fullscreen, store the view offset to restore later.
-            let is_normal = self.columns[col_idx].sizing_mode().is_normal();
+            let mode = self.columns[col_idx].sizing_mode();
+            let is_normal = mode.is_normal();
             if was_normal && !is_normal {
                 self.view_offset_to_restore = Some(self.view_offset.stationary());
             }
@@ -1405,7 +1406,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
 
                 // FIXME: we will want to skip the animation in some cases here to make continuously
                 // resizing windows not look janky.
-                if !self.options.gestures.free_view_scroll {
+                if !self.options.gestures.free_view_scroll || mode.is_fullscreen() {
                     self.animate_view_offset_to_column_with_config(None, col_idx, None, config);
                 }
             }
@@ -3496,7 +3497,9 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         ));
 
         // HACK: deal with things like snapping to the right edge of a larger-than-view window.
-        if !self.options.gestures.free_view_scroll {
+        if !self.options.gestures.free_view_scroll
+            || self.columns[new_col_idx].sizing_mode().is_fullscreen()
+        {
             self.animate_view_offset_to_column(None, new_col_idx, None);
         }
 

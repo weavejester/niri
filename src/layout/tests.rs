@@ -3983,6 +3983,84 @@ fn free_view_scroll_survives_window_commit() {
     );
 }
 
+#[test]
+fn free_view_scroll_fullscreen_aligns_to_view_origin() {
+    // Check free scrolling is turned off for columns where the window is full screen.
+    let setup_ops = [
+        Op::AddOutput(1),
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(2),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(3),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(4),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(5),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(6),
+        },
+    ];
+
+    // Simulate a gesture that moves the tiling view.
+    let mut gesture_ops = vec![Op::ViewOffsetGestureBegin {
+        output_idx: 1,
+        workspace_idx: None,
+        is_touchpad: true,
+    }];
+    for i in 0..8 {
+        gesture_ops.push(Op::ViewOffsetGestureUpdate {
+            delta: -15.,
+            timestamp: Duration::from_millis(16 * i),
+            is_touchpad: true,
+        });
+    }
+    gesture_ops.push(Op::ViewOffsetGestureEnd {
+        is_touchpad: Some(true),
+    });
+
+    let mut options = Options::default();
+    options.gestures.free_view_scroll = true;
+
+    let mut layout = check_ops_with_options(options, setup_ops);
+    check_ops_on_layout(&mut layout, gesture_ops);
+
+    let offset_of = |layout: &Layout<TestWindow>| match layout
+        .active_workspace()
+        .unwrap()
+        .scrolling()
+        .view_offset()
+    {
+        crate::layout::scrolling::ViewOffset::Animation(anim) => anim.to(),
+        crate::layout::scrolling::ViewOffset::Static(v) => *v,
+        other => panic!("unexpected view offset: {other:?}"),
+    };
+
+    assert_ne!(
+        offset_of(&layout),
+        0.,
+        "test setup didn't produce an unaligned view offset"
+    );
+
+    let active = *layout.focus().unwrap().id();
+    check_ops_on_layout(
+        &mut layout,
+        [Op::FullscreenWindow(active), Op::Communicate(active)],
+    );
+
+    assert_eq!(
+        offset_of(&layout),
+        0.,
+        "fullscreening a window did not align it to the view origin under free_view_scroll"
+    );
+}
+
 fn parent_id_causes_loop(layout: &Layout<TestWindow>, id: usize, mut parent_id: usize) -> bool {
     if parent_id == id {
         return true;
